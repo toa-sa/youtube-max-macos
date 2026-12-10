@@ -50,6 +50,45 @@ struct QueueView: View {
 
     private var filterBar: some View {
         HStack(spacing: 10) {
+            HStack(spacing: 7) {
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(ToaColor.brandGold)
+                    .frame(width: 3, height: 18)
+                Text("التنزيلات")
+                    .font(TOAFont.font(15, .bold))
+                    .foregroundStyle(ToaColor.brandHeading)
+                Text("\(model.jobs.count)")
+                    .font(TOAFont.latin(9, .semibold))
+                    .foregroundStyle(ToaColor.brandGoldInk)
+                    .padding(.horizontal, 6)
+                    .frame(height: 18)
+                    .background(ToaColor.brandGold.opacity(0.14), in: .capsule)
+            }
+
+            TextField("الصق رابط الفيديو", text: Binding(
+                get: { model.urlText },
+                set: { model.urlText = $0 }
+            ))
+            .textFieldStyle(.roundedBorder)
+            .font(.system(size: 11.5))
+            .frame(maxWidth: 340)
+            .focusEffectDisabled()
+            .onSubmit { Task { await model.inspect() } }
+
+            Button {
+                if model.info != nil { model.enqueue() } else { Task { await model.inspect() } }
+            } label: {
+                Label(model.info != nil ? "تنزيل" : "تحقق",
+                      systemImage: model.info != nil ? "arrow.down.to.line.compact" : "magnifyingglass")
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(ToaColor.brandGold)
+            .foregroundStyle(ToaColor.brandUiGreen)
+            .disabled(model.urlText.isEmpty || model.isInspecting)
+
+            Spacer()
+
             Picker("", selection: $filter) {
                 ForEach(QueueFilter.allCases) { item in
                     Text(item.title).tag(item)
@@ -89,10 +128,15 @@ struct QueueView: View {
                 .overlay { Capsule().strokeBorder(ToaColor.brandGold.opacity(0.35), lineWidth: 1) }
             }
 
-            Spacer()
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
+        .background(ToaColor.surface)
+        .overlay(alignment: .bottom) {
+            LinearGradient(colors: [.clear, ToaColor.brandGold.opacity(0.55), ToaColor.brandGold.opacity(0.55), .clear],
+                           startPoint: .leading, endPoint: .trailing)
+                .frame(height: 1)
+        }
     }
 
     private var list: some View {
@@ -129,12 +173,10 @@ struct QueueView: View {
             }
 
             if filter != .active && !doneJobs.isEmpty {
-                Section("أحدث التنزيلات") {
-                    ForEach(doneJobs.prefix(filter == .all ? 8 : 100)) { job in
-                        QueueRow(job: job) { pendingDelete = $0 }
-                            .listRowBackground(model.selectedJobID == job.id ? ToaColor.brandGold.opacity(0.13) : Color.clear)
-                            .contextMenu { rowMenu(job) }
-                    }
+                ForEach(doneJobs.prefix(filter == .all ? 100 : 100)) { job in
+                    QueueRow(job: job) { pendingDelete = $0 }
+                        .listRowBackground(model.selectedJobID == job.id ? ToaColor.brandGold.opacity(0.13) : Color.clear)
+                        .contextMenu { rowMenu(job) }
                 }
             }
         }

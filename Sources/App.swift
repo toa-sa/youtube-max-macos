@@ -95,20 +95,6 @@ struct RootView: View {
         .background(ToaColor.surface)
         .toolbarBackground(ToaColor.surface, for: .windowToolbar)
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                PasteField()
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    if model.info != nil { model.enqueue() } else { Task { await model.inspect() } }
-                } label: {
-                    Label(model.info != nil ? "تنزيل" : "تحقق",
-                          systemImage: model.info != nil ? "arrow.down.to.line.compact" : "magnifyingglass")
-                        .font(.system(size: 11, weight: .semibold))
-                }
-                .tint(ToaColor.brandGold)
-                .disabled(model.urlText.isEmpty || model.isInspecting)
-            }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Button("لوحة الأوامر") { model.showPalette.toggle() }
