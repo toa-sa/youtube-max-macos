@@ -53,15 +53,8 @@ struct InspectorView: View {
                 .background(ToaColor.surface)
             }
         }
-        .confirmationDialog("حذف التنزيل؟", isPresented: Binding(
-            get: { pendingDelete != nil },
-            set: { if !$0 { pendingDelete = nil } }
-        ), titleVisibility: .visible, presenting: pendingDelete) { job in
-            Button("نقل الملف إلى سلة المهملات", role: .destructive) { model.trash(job) }
-            Button("إزالة من القائمة") { model.remove(job) }
-            Button("إلغاء", role: .cancel) { }
-        } message: { job in
-            Text(job.video.title)
+        .sheet(item: $pendingDelete) { job in
+            DeleteSheet(job: job)
         }
     }
 
