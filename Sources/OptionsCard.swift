@@ -1,187 +1,338 @@
 import SwiftUI
 
-struct OptionsCard: View {
+struct InspectorView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.colorScheme) private var scheme
-    let info: VideoInfo
+    @State private var pendingDelete: DownloadJob?
+    @AppStorage("appTheme") private var appTheme = AppTheme.system.rawValue
 
-    private let profileColumns = [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)]
+    private var charcoal: Bool { AppTheme(rawValue: appTheme) == .charcoal }
+    private var selectedFill: Color { charcoal ? ToaColor.brandGold.opacity(0.16) : ToaColor.brandUiGreen }
+    private var selectedBorder: Color { charcoal ? ToaColor.brandGold.opacity(0.45) : .clear }
+
+    private var selectedJob: DownloadJob? { model.selectedJob }
+    private var info: VideoInfo? { model.info ?? selectedJob?.video }
+    private var isNew: Bool { model.info != nil }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            HStack(spacing: 7) {
-                label("الصيغة", icon: "film")
-                Spacer()
-                if !model.profile.isAudio {
-                    Text("الجودة تحدّ الأعلى، ولا تكبّر الفيديو.")
-                        .font(TOAFont.font(9.5))
-                        .foregroundStyle(ToaColor.textSecondary.opacity(0.85))
-                }
-            }
-
-            LazyVGrid(columns: profileColumns, spacing: 6) {
-                ForEach(MediaProfile.allCases) { item in
-                    ProfileTile(profile: item, selected: model.profile == item) {
-                        model.profile = item
-                    }
-                }
-            }
-
-            if !model.profile.isAudio {
-                Divider().overlay(ToaColor.border).padding(.vertical, 1)
-                label("أعلى جودة", icon: "4k.tv")
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), spacing: 4) {
-                    ForEach(QualityCap.allCases) { cap in
-                        let available = cap == .maximum || info.heights.contains(cap.rawValue)
-                        QualityTile(cap: cap, selected: model.quality == cap, available: available) {
-                            model.quality = cap
+        Group {
+            if let info {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        header(info)
+                        preview(info)
+                        meta(info)
+                        goldLine
+                        if isNew {
+                            formats
+                            if !model.profile.isAudio {
+                                quality
+                                speed
+                            }
+                        } else if let job = selectedJob {
+                            jobSummary(job)
                         }
+                        folderLine
+                        Spacer(minLength: 6)
+                        actions
                     }
+                    .padding(14)
                 }
+                .background(ToaColor.surface)
+            } else {
+                VStack(spacing: 8) {
+                    Image(systemName: "sidebar.right")
+                        .font(.system(size: 20, weight: .light))
+                        .foregroundStyle(ToaColor.textSecondary.opacity(0.5))
+                    Text("اختر تنزيلًا")
+                        .font(TOAFont.font(13, .semibold))
+                    Text("تظهر هنا التفاصيل والصيغة والجودة.")
+                        .font(TOAFont.font(10.5))
+                        .foregroundStyle(ToaColor.textSecondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(ToaColor.surface)
             }
+        }
+        .confirmationDialog("حذف التنزيل؟", isPresented: Binding(
+            get: { pendingDelete != nil },
+            set: { if !$0 { pendingDelete = nil } }
+        ), titleVisibility: .visible, presenting: pendingDelete) { job in
+            Button("نقل الملف إلى سلة المهملات", role: .destructive) { model.trash(job) }
+            Button("إزالة من القائمة") { model.remove(job) }
+            Button("إلغاء", role: .cancel) { }
+        } message: { job in
+            Text(job.video.title)
+        }
+    }
 
-            Divider().overlay(ToaColor.border).padding(.vertical, 1)
-
-            HStack(spacing: 8) {
-                label("السرعة", icon: "speedometer")
-                Spacer()
-                HStack(spacing: 4) {
-                    ForEach(DownloadSpeed.allCases) { speed in
-                        TOASelectPill(title: speed.title, isOn: model.speed == speed) {
-                            model.speed = speed
-                        }
-                        .help(speed.detail)
-                    }
-                }
+    private func header(_ info: VideoInfo) -> some View {
+        HStack(spacing: 6) {
+            Text("التفاصيل")
+                .font(TOAFont.font(12, .bold))
+                .foregroundStyle(ToaColor.brandHeading)
+            Spacer()
+            if isNew {
+                Text("جديد")
+                    .font(TOAFont.font(9, .semibold))
+                    .foregroundStyle(ToaColor.brandGoldInk)
+                    .padding(.horizontal, 7)
+                    .frame(height: 18)
+                    .background(ToaColor.brandGold.opacity(0.15), in: .capsule)
+            } else if let job = selectedJob {
+                StateBadge(state: job.state)
             }
-
-            HStack(spacing: 8) {
-                Button {
-                    model.enqueue()
-                } label: {
-                    Label("ابدأ التنزيل", systemImage: "arrow.down.to.line.compact")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.toaMain)
-                .keyboardShortcut(.return, modifiers: [.command])
-
-                Button {
-                    model.info = nil
-                    model.urlText = ""
-                } label: {
-                    Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
-                }
-                .buttonStyle(.toaSecondary)
-                .help("مسح")
+            Button {
+                model.info = nil
+                model.selectedJobID = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(ToaColor.textSecondary)
+                    .frame(width: 20, height: 20)
+                    .background(ToaColor.textPrimary.opacity(0.05), in: .circle)
             }
+            .buttonStyle(.plain)
+            .help("إغلاق المفتش")
+        }
+    }
 
-            if info.resolvedPlatform == .instagram {
-                HStack(spacing: 5) {
-                    Image(systemName: "person.badge.key")
-                        .font(.system(size: 9.5))
-                    Text("يستخدم جلسة تسجيل دخولك في \(BrowserCookies.source() == "safari" ? "Safari" : "Chrome") محليًا — ولا تُخزَّن الكوكيز.")
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .font(TOAFont.font(9.5))
-                .foregroundStyle(ToaColor.textSecondary.opacity(0.85))
+    private func preview(_ info: VideoInfo) -> some View {
+        Thumbnail(url: info.thumbnail, platform: info.resolvedPlatform)
+            .frame(height: 150)
+            .frame(maxWidth: .infinity)
+            .clipShape(.rect(cornerRadius: 9))
+            .overlay(alignment: .bottomLeading) {
+                PlatformBadge(platform: info.resolvedPlatform)
+                    .padding(7)
             }
+    }
 
-            HStack(spacing: 5) {
-                Image(systemName: "folder")
-                Text(model.downloadFolder.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
+    private func meta(_ info: VideoInfo) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(info.title)
+                .font(TOAFont.font(12, .semibold))
+                .foregroundStyle(ToaColor.textPrimary)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 6) {
+                Text(info.channel)
                     .lineLimit(1)
-                    .truncationMode(.middle)
+                if info.duration > 0 {
+                    Text("·")
+                    Text(info.duration.videoClock)
+                        .font(TOAFont.latin(9))
+                }
+                if let views = info.viewCount {
+                    Text("·")
+                    Text(views.shortCount)
+                        .font(TOAFont.latin(9))
+                }
             }
             .font(TOAFont.font(9.5))
-            .foregroundStyle(ToaColor.textSecondary.opacity(0.8))
+            .foregroundStyle(ToaColor.textSecondary)
         }
-        .padding(13)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassCard(radius: 16)
     }
 
-    private func label(_ title: String, icon: String) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: icon)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(ToaColor.accentText)
-            Text(title)
-                .font(TOAFont.label)
+    private var goldLine: some View {
+        LinearGradient(colors: [.clear, ToaColor.brandGold.opacity(0.65), ToaColor.Gold.s200, ToaColor.brandGold.opacity(0.65), .clear],
+                       startPoint: .leading, endPoint: .trailing)
+            .frame(height: 1.5)
+            .padding(.vertical, 1)
+    }
+
+    private var formats: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            label("الصيغة")
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                ForEach(MediaProfile.allCases) { profile in
+                    Button {
+                        model.profile = profile
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: profile.symbol)
+                                .font(.system(size: 10, weight: .medium))
+                                .frame(width: 13)
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text(profile.name)
+                                    .font(TOAFont.latin(9.5, .semibold))
+                                    .lineLimit(1)
+                                Text(profile.shortHint)
+                                    .font(TOAFont.font(8))
+                                    .foregroundStyle(model.profile == profile ? ToaColor.Gold.s200.opacity(0.8) : ToaColor.textSecondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .foregroundStyle(model.profile == profile ? ToaColor.Gold.s200 : ToaColor.textPrimary)
+                        .padding(.horizontal, 7)
+                        .frame(height: 38)
+                        .background(model.profile == profile ? selectedFill : ToaColor.background.opacity(0.55), in: .rect(cornerRadius: 8))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 8)
+                                .strokeBorder(model.profile == profile ? selectedBorder : ToaColor.border, lineWidth: 1)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private var quality: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            label("أعلى جودة")
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), spacing: 4) {
+                ForEach(QualityCap.allCases) { cap in
+                    let available = cap == .maximum || (info?.heights.contains(cap.rawValue) ?? false)
+                    Button {
+                        model.quality = cap
+                    } label: {
+                        Text(cap == .maximum ? "الأقصى" : cap.shortLabel)
+                            .font(cap == .maximum ? TOAFont.font(9.5, model.quality == cap ? .semibold : .regular)
+                                                  : TOAFont.latin(9, model.quality == cap ? .semibold : .regular))
+                            .foregroundStyle(model.quality == cap ? ToaColor.Gold.s200
+                                             : (available ? ToaColor.textSecondary : ToaColor.textSecondary.opacity(0.35)))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 22)
+                            .background(model.quality == cap ? selectedFill : ToaColor.background.opacity(0.55), in: .capsule)
+                            .overlay { Capsule().strokeBorder(model.quality == cap ? selectedBorder : ToaColor.border, lineWidth: 0.9) }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!available)
+                }
+            }
+        }
+    }
+
+    private var speed: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            label("السرعة")
+            HStack(spacing: 4) {
+                ForEach(DownloadSpeed.allCases) { item in
+                    Button {
+                        model.speed = item
+                    } label: {
+                        Text(item.title)
+                            .font(TOAFont.font(9.5, model.speed == item ? .semibold : .regular))
+                            .foregroundStyle(model.speed == item ? ToaColor.Gold.s200 : ToaColor.textSecondary)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 22)
+                            .background(model.speed == item ? selectedFill : ToaColor.background.opacity(0.55), in: .capsule)
+                            .overlay { Capsule().strokeBorder(model.speed == item ? selectedBorder : ToaColor.border, lineWidth: 0.9) }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func jobSummary(_ job: DownloadJob) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            label("الإعدادات")
+            summaryRow("الصيغة", job.profile.name)
+            summaryRow("الجودة", job.quality == .maximum ? "الأقصى" : "\(job.quality.rawValue)p")
+            summaryRow("السرعة", job.speed.title)
+            if let finished = job.finishedAt {
+                summaryRow("التاريخ", finished.toaStamp)
+            }
+        }
+    }
+
+    private func summaryRow(_ name: String, _ value: String) -> some View {
+        HStack {
+            Text(name)
+                .font(TOAFont.font(10))
+                .foregroundStyle(ToaColor.textSecondary)
+            Spacer()
+            Text(value)
+                .font(TOAFont.font(10, .medium))
                 .foregroundStyle(ToaColor.textPrimary)
         }
+        .padding(.horizontal, 9)
+        .frame(height: 26)
+        .background(ToaColor.background.opacity(0.55), in: .rect(cornerRadius: 6))
     }
-}
 
-struct ProfileTile: View {
-    let profile: MediaProfile
-    let selected: Bool
-    var action: () -> Void
-    @Environment(\.colorScheme) private var scheme
+    private var folderLine: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "folder")
+                .font(.system(size: 9))
+            Text(model.downloadFolder.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
+                .font(TOAFont.latin(9))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .environment(\.layoutDirection, .leftToRight)
+        }
+        .foregroundStyle(ToaColor.textSecondary.opacity(0.9))
+    }
 
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 7) {
-                Image(systemName: profile.symbol)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(selected ? ToaColor.Gold.s200 : ToaColor.accentText)
-                    .frame(width: 16)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(profile.shortTitle)
-                        .font(TOAFont.font(10.5, .semibold))
-                        .foregroundStyle(selected ? ToaColor.Gold.s200 : ToaColor.textPrimary)
-                    Text(profile.shortHint)
-                        .font(TOAFont.font(8.5))
-                        .foregroundStyle(selected ? ToaColor.Gold.s200.opacity(0.85) : ToaColor.textSecondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 0)
+    @ViewBuilder
+    private var actions: some View {
+        if isNew {
+            Button {
+                model.enqueue()
+            } label: {
+                Label("ابدأ التنزيل", systemImage: "arrow.down.to.line.compact")
+                    .font(TOAFont.font(12, .bold))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 34)
+                    .foregroundStyle(ToaColor.brandUiGreen)
+                    .background(ToaColor.brandGold, in: .rect(cornerRadius: 8))
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 7)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(selected ? (scheme == .dark ? ToaColor.Green.s800 : ToaColor.brandUiGreen)
-                                   : ToaColor.surface.opacity(0.5))
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(selected ? .clear : ToaColor.border, lineWidth: 1)
+            .buttonStyle(.plain)
+        } else if let job = selectedJob {
+            HStack(spacing: 6) {
+                if job.state == .finished {
+                    Button {
+                        model.open(job)
+                    } label: {
+                        Label("فتح", systemImage: "play.fill")
+                            .font(TOAFont.font(10.5, .bold))
+                            .padding(.horizontal, 12)
+                            .frame(height: 28)
+                            .foregroundStyle(ToaColor.brandUiGreen)
+                            .background(ToaColor.brandGold, in: .rect(cornerRadius: 7))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        model.reveal(job)
+                    } label: {
+                        Label("إظهار", systemImage: "folder")
+                            .font(TOAFont.font(10.5))
+                            .padding(.horizontal, 10)
+                            .frame(height: 28)
+                            .background(ToaColor.background.opacity(0.6), in: .rect(cornerRadius: 7))
+                            .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(ToaColor.border, lineWidth: 1) }
+                    }
+                    .buttonStyle(.plain)
+                } else if case .failed = job.state {
+                    Button("إعادة المحاولة") { model.retry(job) }
+                        .font(TOAFont.font(10.5, .bold))
+                }
+
+                Spacer()
+
+                Button {
+                    pendingDelete = job
+                } label: {
+                    Label("حذف", systemImage: "trash")
+                        .font(TOAFont.font(10.5))
+                        .padding(.horizontal, 10)
+                        .frame(height: 28)
+                        .foregroundStyle(ToaColor.error)
+                        .background(ToaColor.error.opacity(0.06), in: .rect(cornerRadius: 7))
+                        .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(ToaColor.error.opacity(0.25), lineWidth: 1) }
+                }
+                .buttonStyle(.plain)
             }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(profile.title)
     }
-}
 
-struct QualityTile: View {
-    let cap: QualityCap
-    let selected: Bool
-    let available: Bool
-    var action: () -> Void
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        Button(action: action) {
-            Text(cap.shortLabel)
-                .font(TOAFont.font(9.5, selected ? .semibold : .medium))
-                .monospacedDigit()
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 5)
-                .foregroundStyle(
-                    !available ? ToaColor.textSecondary.opacity(0.45)
-                    : (selected ? ToaColor.Gold.s200 : ToaColor.textSecondary)
-                )
-                .background(
-                    Capsule().fill(selected
-                        ? (scheme == .dark ? ToaColor.Green.s800 : ToaColor.brandUiGreen)
-                        : ToaColor.surface.opacity(0.45))
-                )
-                .overlay {
-                    Capsule().strokeBorder(selected ? .clear : ToaColor.border.opacity(0.8), lineWidth: 1)
-                }
-        }
-        .buttonStyle(.plain)
-        .disabled(!available)
-        .help(available ? cap.label : "غير متاح في هذا الفيديو")
+    private func label(_ text: String) -> some View {
+        Text(text)
+            .font(TOAFont.font(9.5, .bold))
+            .foregroundStyle(ToaColor.textSecondary)
     }
 }

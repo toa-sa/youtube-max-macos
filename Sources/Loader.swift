@@ -39,9 +39,7 @@ struct TOALoader: View {
     }
 
     static func arabicPercent(_ p: Double) -> String {
-        let digits = Array("٠١٢٣٤٥٦٧٨٩")
-        let n = String(Int((min(1, max(0, p)) * 100).rounded(.down)))
-        return String(n.map { digits[Int(String($0))!] }) + "٪"
+        "\\(Int((min(1, max(0, p)) * 100).rounded(.down)))٪"
     }
 }
 

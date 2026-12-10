@@ -4,8 +4,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-APP_NAME="YouTube Max"
-BUNDLE_ID="app.youtubemax.mac"
+APP_NAME="TOA Max"
+BUNDLE_ID="sa.toa.max"
 BUILD_DIR="build"
 APP="$BUILD_DIR/$APP_NAME.app"
 SDK="$(xcrun --show-sdk-path)"
@@ -35,8 +35,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
 	<key>CFBundleName</key><string>$APP_NAME</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
-	<key>CFBundleShortVersionString</key><string>1.1</string>
-	<key>CFBundleVersion</key><string>2</string>
+	<key>CFBundleShortVersionString</key><string>1.2</string>
+	<key>CFBundleVersion</key><string>3</string>
 	<key>LSApplicationCategoryType</key><string>public.app-category.video</string>
 	<key>LSMinimumSystemVersion</key><string>14.0</string>
 	<key>NSHighResolutionCapable</key><true/>

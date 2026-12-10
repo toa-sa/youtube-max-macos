@@ -3,3 +3,4 @@ build/
 *.xcuserstate
 derived/
 *.dmg
+dist/

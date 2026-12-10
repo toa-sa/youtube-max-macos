@@ -14,7 +14,8 @@ enum TOAFont {
     }
 
     static func register() {
-        for name in ["Cairo-Regular", "Cairo-Medium", "Cairo-SemiBold", "Cairo-Bold"] {
+        for name in ["Cairo-Regular", "Cairo-Medium", "Cairo-SemiBold", "Cairo-Bold",
+                     "Montserrat-Regular", "Montserrat-Medium", "Montserrat-SemiBold", "Montserrat-Bold"] {
             guard let url = Bundle.main.url(forResource: name, withExtension: "ttf") else { continue }
             CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
         }
@@ -23,6 +24,21 @@ enum TOAFont {
     static func font(_ size: CGFloat, _ weight: Weight = .regular) -> Font {
         .custom(weight.rawValue, size: size)
     }
+
+    /// Latin text and digits use Montserrat (identity rule).
+    static func latin(_ size: CGFloat, _ weight: Weight = .regular) -> Font {
+        let name: String
+        switch weight {
+        case .regular: name = "Montserrat-Regular"
+        case .medium: name = "Montserrat-Medium"
+        case .semibold: name = "Montserrat-SemiBold"
+        case .bold: name = "Montserrat-Bold"
+        }
+        return .custom(name, size: size)
+    }
+
+    /// A short span of Latin text inside an Arabic line.
+    static func num(_ size: CGFloat, _ weight: Weight = .medium) -> Font { latin(size, weight) }
 
     static let display = font(30, .bold)
     static let h1 = font(25, .bold)
@@ -35,14 +51,57 @@ enum TOAFont {
     static let label = font(11.5, .semibold)
 }
 
+enum TOALocale {
+    /// Arabic names, Latin digits everywhere (identity rule).
+    static let arabicLatin = Locale(identifier: "ar_SA@numbers=latn")
+}
+
 enum TOAArt {
     static func image(_ name: String) -> NSImage? {
         guard let url = Bundle.main.url(forResource: name, withExtension: "png") else { return nil }
         return NSImage(contentsOf: url)
     }
     static var symbolGold: NSImage? { image("TOASymbolGold") }
+    static var digitalGreen: NSImage? { image("TOADigital-Green") }
+    static var digitalGold: NSImage? { image("TOADigital-Gold") }
+    static var digitalCompactGreen: NSImage? { image("TOADigital-Compact-Green") }
+    static var digitalCompactGold: NSImage? { image("TOADigital-Compact-Gold") }
+    static var digitalWhite: NSImage? { image("TOADigital-White") }
+    static var digitalCompactWhite: NSImage? { image("TOADigital-Compact-White") }
     static var symbolWhite: NSImage? { image("TOASymbolWhite") }
     static var appIcon: NSImage? { image("TOAAppIcon") }
+}
+
+/// TOA Digital lockup — the official file for the current background.
+struct TOADigitalLogo: View {
+    var height: CGFloat = 40
+    var compact = false
+    var onGreen = false
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Group {
+            let img: NSImage? = {
+                if scheme == .dark {
+                    return compact ? TOAArt.digitalCompactWhite : TOAArt.digitalWhite
+                }
+                if onGreen {
+                    return compact ? TOAArt.digitalCompactGold : TOAArt.digitalGold
+                }
+                return compact ? TOAArt.digitalCompactGreen : TOAArt.digitalGreen
+            }()
+            if let img {
+                Image(nsImage: img)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+            } else {
+                TOASymbol(size: height)
+            }
+        }
+        .frame(height: height)
+        .accessibilityLabel("TOA Digital")
+    }
 }
 
 /// The app symbol — used as supplied, never redrawn or recoloured.

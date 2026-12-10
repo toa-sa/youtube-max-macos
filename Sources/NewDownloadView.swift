@@ -1,250 +1,323 @@
 import SwiftUI
 
-struct NewDownloadView: View {
+enum QueueFilter: String, CaseIterable, Identifiable {
+    case all, active, done
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .all: "الكل"
+        case .active: "جارٍ التنزيل"
+        case .done: "مكتمل"
+        }
+    }
+}
+
+struct QueueView: View {
     @Environment(AppModel.self) private var model
-    @FocusState private var urlFocused: Bool
-    @State private var showLoader = false
+    @State private var filter: QueueFilter = .all
+    @State private var pendingDelete: DownloadJob?
+
+    private var activeJobs: [DownloadJob] {
+        model.jobs.filter(\.isActive).sorted { $0.startedAt > $1.startedAt }
+    }
+
+    private var doneJobs: [DownloadJob] {
+        model.jobs.filter { !$0.isActive }.sorted {
+            ($0.finishedAt ?? $0.startedAt) > ($1.finishedAt ?? $1.startedAt)
+        }
+    }
+
+    private var isEmpty: Bool {
+        model.jobs.isEmpty && model.info == nil && !model.isInspecting
+    }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 13) {
-                header
-                linkCard
-
-                if let info = model.info {
-                    HStack(alignment: .top, spacing: 13) {
-                        PreviewCard(info: info)
-                            .frame(width: 268)
-                        OptionsCard(info: info)
-                    }
-                    .transition(.opacity)
-                } else if model.isInspecting {
-                    InspectingCard()
-                } else if let error = model.inspectError {
-                    ErrorCard(message: error)
-                }
-
-                if !model.activeJobs.isEmpty {
-                    ActiveJobsCard()
-                }
-
-                if model.info == nil && model.activeJobs.isEmpty {
-                    StartGuide()
-                }
-
-                if !model.finishedJobs.isEmpty {
-                    recentSection
-                } else if model.info == nil && model.activeJobs.isEmpty {
-                    QuickFacts()
-                }
-
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 22)
-            .padding(.top, 6)
-            .padding(.bottom, 18)
-            .frame(maxWidth: 980, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-        }
-        .defaultScrollAnchor(.top)
-        .animation(.smooth(duration: 0.3), value: model.info?.id)
-        .animation(.smooth(duration: 0.25), value: model.activeJobs.count)
-        .defaultScrollAnchor(.top)
-        .overlay {
-            if showLoader {
-                ZStack {
-                    Rectangle().fill(.ultraThinMaterial).opacity(0.3)
-                    ToaColor.brandIvory.opacity(0.88)
-                    TOALoader(label: "يجهّز…", progress: nil, size: 168, onGreen: false)
-                }
-                .transition(.opacity)
-                .allowsHitTesting(false)
-            }
-        }
-        .task(id: model.isInspecting) {
-            if model.isInspecting {
-                try? await Task.sleep(for: .milliseconds(600))
-                if model.isInspecting { showLoader = true }
+        Group {
+            if isEmpty {
+                EmptyState()
             } else {
-                showLoader = false
+                VStack(spacing: 0) {
+                    filterBar
+                    list
+                    footer
+                }
             }
+        }
+        .confirmationDialog("حذف التنزيل؟", isPresented: Binding(
+            get: { pendingDelete != nil },
+            set: { if !$0 { pendingDelete = nil } }
+        ), titleVisibility: .visible, presenting: pendingDelete) { job in
+            Button("نقل الملف إلى سلة المهملات", role: .destructive) { model.trash(job) }
+            Button("إزالة من القائمة") { model.remove(job) }
+            Button("إلغاء", role: .cancel) { }
+        } message: { job in
+            Text(job.video.title)
         }
     }
 
-    private var header: some View {
-        HStack(alignment: .firstTextBaseline) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("نزّل ما تريد مشاهدته")
-                    .font(TOAFont.display)
-                    .foregroundStyle(ToaColor.textPrimary)
-                Text("YouTube · X · Facebook · Instagram — الصق الرابط، اختر الصيغة، ويُحفظ الملف على جهازك.")
-                    .font(TOAFont.bodyLarge)
-                    .foregroundStyle(ToaColor.textSecondary)
+    private var filterBar: some View {
+        HStack(spacing: 10) {
+            Picker("", selection: $filter) {
+                ForEach(QueueFilter.allCases) { item in
+                    Text(item.title).tag(item)
+                }
             }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 240)
+            .font(TOAFont.font(10.5))
+            .focusEffectDisabled()
+
             Spacer()
-            if model.info != nil {
-                Label("تم التحقق", systemImage: "checkmark.circle.fill")
-                    .font(TOAFont.font(10.5, .medium))
-                    .foregroundStyle(ToaColor.success)
+
+            if let active = activeJobs.first {
+                Text(active.detail.isEmpty ? "…" : active.detail)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    private var list: some View {
+        List {
+            if filter != .done && !activeJobs.isEmpty {
+                Section("جارٍ التنزيل") {
+                    ForEach(activeJobs) { job in
+                        QueueRow(job: job) { pendingDelete = $0 }
+                            .listRowBackground(model.selectedJobID == job.id ? ToaColor.brandGold.opacity(0.13) : Color.clear)
+                            .contextMenu { rowMenu(job) }
+                    }
+                }
+            }
+
+            if model.isInspecting {
+                Section {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("جارٍ قراءة بيانات الفيديو…")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } else if let error = model.inspectError {
+                Section {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(ToaColor.warning)
+                        Text(error)
+                            .font(.system(size: 11))
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+
+            if filter != .active && !doneJobs.isEmpty {
+                Section("أحدث التنزيلات") {
+                    ForEach(doneJobs.prefix(filter == .all ? 8 : 100)) { job in
+                        QueueRow(job: job) { pendingDelete = $0 }
+                            .listRowBackground(model.selectedJobID == job.id ? ToaColor.brandGold.opacity(0.13) : Color.clear)
+                            .contextMenu { rowMenu(job) }
+                    }
+                }
+            }
+        }
+        .listStyle(.inset)
+        .scrollContentBackground(.hidden)
+        .background(ToaColor.surface)
+        .tint(ToaColor.brandGold)
+        .focusEffectDisabled()
+    }
+
+    private func rowMenu(_ job: DownloadJob) -> some View {
+        Group {
+            if job.state == .finished {
+                Button("فتح") { model.open(job) }
+                Button("إظهار في Finder") { model.reveal(job) }
+            }
+            if case .failed = job.state {
+                Button("إعادة المحاولة") { model.retry(job) }
+            }
+            Divider()
+            Button("نقل الملف إلى سلة المهملات", role: .destructive) { pendingDelete = job }
+            Button("إزالة من القائمة") { model.remove(job) }
         }
     }
 
-    private var linkCard: some View {
+    private var footer: some View {
         HStack(spacing: 8) {
-            TextField("", text: Binding(get: { model.urlText }, set: { model.urlText = $0 }))
-                .textFieldStyle(.plain)
-                .font(.system(size: 12.5, design: .monospaced))
-                .foregroundStyle(ToaColor.textPrimary)
-                .environment(\.layoutDirection, .leftToRight)
-                .multilineTextAlignment(.leading)
-                .overlay(alignment: .leading) {
-                    if model.urlText.isEmpty {
-                        Text("الصق رابط YouTube أو X أو Facebook أو Instagram…")
-                            .font(TOAFont.font(12))
-                            .foregroundStyle(ToaColor.textSecondary.opacity(0.7))
-                            .environment(\.layoutDirection, .rightToLeft)
-                            .allowsHitTesting(false)
-                    }
-                }
-                .focused($urlFocused)
-                .onSubmit { Task { await model.inspect() } }
-                .padding(.horizontal, 11)
-                .padding(.vertical, 9)
-                .background(ToaColor.surface.opacity(0.55), in: .rect(cornerRadius: 11))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 11)
-                        .strokeBorder(urlFocused ? ToaColor.brandGold : ToaColor.border, lineWidth: urlFocused ? 1.4 : 1)
-                }
-                .disabled(model.isInspecting)
-                .accessibilityLabel("رابط فيديو يوتيوب")
-
-            Button {
-                model.pasteFromClipboard()
-            } label: {
-                Image(systemName: "doc.on.clipboard")
-                    .font(.system(size: 13, weight: .semibold))
-                    .frame(width: 18, height: 20)
-            }
-            .buttonStyle(.toaSecondary)
-            .help("لصق من الحافظة")
-
-            Button {
-                Task { await model.inspect() }
-            } label: {
-                if model.isInspecting {
-                    TOALoaderMini()
-                } else {
-                    Label("تحقق", systemImage: "magnifyingglass")
-                        .font(TOAFont.font(12.5, .semibold))
-                }
-            }
-            .buttonStyle(.toaGreen)
-            .disabled(model.urlText.isEmpty || model.isInspecting)
+            Text("⌥⌘V")
+                .font(.system(size: 9, weight: .medium))
+                .padding(.horizontal, 5)
+                .frame(height: 16)
+                .background(ToaColor.surface, in: .rect(cornerRadius: 4))
+                .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(ToaColor.border, lineWidth: 0.8) }
+            Text("الصق من أي مكان")
+            Divider().frame(height: 12)
+            Text("⌘K")
+                .font(.system(size: 9, weight: .medium))
+                .padding(.horizontal, 5)
+                .frame(height: 16)
+                .background(ToaColor.surface, in: .rect(cornerRadius: 4))
+                .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(ToaColor.border, lineWidth: 0.8) }
+            Text("لوحة الأوامر")
+            Spacer()
+            Text("الحفظ في مجلد الأفلام")
         }
-        .padding(11)
-        .glassCard(radius: 16)
-    }
-
-    @ViewBuilder
-    private var recentSection: some View {
-        let recent = Array(model.finishedJobs.prefix(3))
-        if !recent.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("آخر التنزيلات")
-                        .font(TOAFont.h3)
-                        .foregroundStyle(ToaColor.textPrimary)
-                    Spacer()
-                    Button("الكل") { }
-                        .buttonStyle(.link)
-                        .font(.system(size: 10.5))
-                        .hidden()
-                }
-                ForEach(recent) { job in
-                    CompactJobRow(job: job)
-                }
-            }
-            .padding(12)
-            .glassCard(radius: 14)
-        } else if model.info == nil {
-            HStack(spacing: 8) {
-                Image(systemName: "tray")
-                    .foregroundStyle(ToaColor.textSecondary.opacity(0.7))
-                Text("ستظهر تنزيلاتك الأخيرة هنا بعد أول ملف.")
-                    .font(TOAFont.small)
-                    .foregroundStyle(ToaColor.textSecondary.opacity(0.8))
-                Spacer()
-            }
-            .padding(.horizontal, 4)
-            .padding(.top, 2)
-        }
+        .font(.system(size: 10))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 16)
+        .frame(height: 30)
+        .background(.bar)
     }
 }
 
-private struct LoaderDot: View {
-    @State private var spin = false
-    var body: some View {
-        Image(systemName: "arrow.trianglehead.2.clockwise.rotate.90")
-            .rotationEffect(.degrees(spin ? 360 : 0))
-            .animation(.linear(duration: 0.9).repeatForever(autoreverses: false), value: spin)
-            .onAppear { spin = true }
-    }
-}
+// MARK: - Row
 
-struct PreviewCard: View {
-    let info: VideoInfo
+struct QueueRow: View {
+    @Environment(AppModel.self) private var model
+    let job: DownloadJob
+    var onDelete: ((DownloadJob) -> Void)? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Thumbnail(url: info.thumbnail, platform: info.resolvedPlatform)
-                .frame(height: 138)
-                .frame(maxWidth: .infinity)
-                .clipShape(.rect(cornerRadius: 10))
+        HStack(spacing: 10) {
+            Thumbnail(url: job.video.thumbnail, platform: job.video.resolvedPlatform)
+                .frame(width: job.isActive ? 56 : 48, height: job.isActive ? 56 : 27)
+                .clipShape(.rect(cornerRadius: job.isActive ? 8 : 6))
 
-            Text(info.title)
-                .font(TOAFont.font(13, .semibold))
-                .foregroundStyle(ToaColor.textPrimary)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(job.video.title)
+                    .font(TOAFont.font(12, .medium))
+                    .lineLimit(1)
 
-            VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 5) {
-                    PlatformBadge(platform: info.resolvedPlatform)
-                    Text(info.channel)
-                        .lineLimit(1)
+                    PlatformBadge(platform: job.video.resolvedPlatform)
+                    if job.isActive {
+                        Text(job.detail.isEmpty ? "…" : job.detail)
+                    } else if let finished = job.finishedAt {
+                        Text(finished.toaStamp)
+                    }
                 }
-                HStack(spacing: 10) {
-                    if info.duration > 0 {
-                        Label(info.duration.videoClock, systemImage: "clock")
-                    }
-                    if let views = info.viewCount {
-                        Label(views.shortCount, systemImage: "eye")
-                    }
+                .font(TOAFont.font(9.5))
+                .foregroundStyle(.secondary)
+
+                if job.isActive {
+                    ProgressView(value: job.progress)
+                        .tint(ToaColor.brandGold)
+                        .controlSize(.small)
                 }
             }
-            .font(TOAFont.caption)
-            .foregroundStyle(ToaColor.textSecondary)
 
-            if !info.heights.isEmpty {
-                HStack(spacing: 4) {
-                    ForEach(Array(info.heights.prefix(5).enumerated()), id: \.offset) { _, h in
-                        Text("\(h)p")
-                            .font(TOAFont.font(9, .medium))
-                            .monospacedDigit()
-                            .foregroundStyle(ToaColor.accentText)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(ToaColor.brandGold.opacity(0.14), in: .capsule)
-                    }
-                    Spacer(minLength: 0)
+            Spacer(minLength: 8)
+
+            Text(job.profile.name)
+                .font(.system(size: 9.5))
+                .foregroundStyle(.secondary)
+                .frame(width: 76, alignment: .leading)
+
+            Text(job.quality == .maximum ? "الأقصى" : "\(job.quality.rawValue)p")
+                .font(.system(size: 9.5))
+                .foregroundStyle(.secondary)
+                .frame(width: 42, alignment: .leading)
+
+            if job.isActive {
+                Text("\(Int(job.progress * 100))%")
+                    .font(.system(size: 10, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .frame(width: 34, alignment: .trailing)
+                Button {
+                    model.cancel(job)
+                } label: {
+                    Image(systemName: "xmark")
+                }
+                .buttonStyle(.borderless)
+                .help("إلغاء التنزيل")
+            } else {
+                StateBadge(state: job.state)
+                if job.state == .finished {
+                    Button { model.open(job) } label: { Image(systemName: "play.fill") }
+                        .buttonStyle(.borderless)
+                        .help("فتح الملف")
+                    Button { model.reveal(job) } label: { Image(systemName: "folder") }
+                        .buttonStyle(.borderless)
+                        .help("إظهار في Finder")
+                } else if case .failed = job.state {
+                    Button("إعادة المحاولة") { model.retry(job) }
+                        .buttonStyle(.borderless)
+                        .font(.system(size: 10))
+                }
+                if let onDelete {
+                    Button { onDelete(job) } label: { Image(systemName: "trash") }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(ToaColor.error)
+                        .help("حذف")
                 }
             }
         }
-        .padding(11)
-        .glassCard(radius: 14)
+        .padding(.vertical, 3)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            model.selectedJobID = job.id
+            if !model.inspectorVisible { model.inspectorVisible = true }
+        }
     }
 }
+
+// MARK: - Empty state
+
+struct EmptyState: View {
+    @Environment(AppModel.self) private var model
+    @State private var pendingDelete: DownloadJob?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        @Bindable var model = model
+        ContentUnavailableView {
+            VStack(spacing: 10) {
+                TOADigitalLogo(height: 64)
+                Text("الصق رابطًا لتبدأ")
+                    .font(.title2.weight(.semibold))
+            }
+        } description: {
+            Text("يوتيوب، إكس، فيسبوك، إنستقرام — أو أفلت الرابط على النافذة.")
+        } actions: {
+            HStack(spacing: 8) {
+                TextField("الصق رابط الفيديو", text: $model.urlText)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 320)
+                    .focused($focused)
+                    .onSubmit { Task { await model.inspect() } }
+
+                Button("تنزيل") {
+                    Task {
+                        await model.inspect()
+                        if model.info != nil { model.enqueue() }
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(ToaColor.brandGold)
+                .foregroundStyle(ToaColor.brandUiGreen)
+                .disabled(model.urlText.isEmpty || model.isInspecting)
+            }
+        }
+        .onAppear { focused = true }
+        .confirmationDialog("حذف التنزيل؟", isPresented: Binding(
+            get: { pendingDelete != nil },
+            set: { if !$0 { pendingDelete = nil } }
+        ), titleVisibility: .visible, presenting: pendingDelete) { job in
+            Button("نقل الملف إلى سلة المهملات", role: .destructive) { model.trash(job) }
+            Button("إزالة من القائمة") { model.remove(job) }
+            Button("إلغاء", role: .cancel) { }
+        } message: { job in
+            Text(job.video.title)
+        }
+    }
+}
+
+// MARK: - Atoms
 
 struct Thumbnail: View {
     let url: URL?
@@ -253,13 +326,15 @@ struct Thumbnail: View {
 
     var body: some View {
         ZStack {
-            Rectangle().fill(.quaternary.opacity(0.45))
+            Rectangle().fill(ToaColor.textPrimary.opacity(0.06))
             if let image {
                 Image(nsImage: image)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
             } else {
-                fallback
+                Image(systemName: fallbackIcon)
+                    .font(.system(size: 11, weight: .light))
+                    .foregroundStyle(ToaColor.textSecondary.opacity(0.55))
             }
         }
         .clipped()
@@ -275,314 +350,13 @@ struct Thumbnail: View {
         }
     }
 
-    private var fallback: some View {
-        VStack(spacing: 4) {
-            Image(systemName: platform == .facebook ? "video.badge.plus"
-                  : (platform == .x ? "at" : "play.rectangle"))
-                .font(.system(size: 20, weight: .light))
-                .foregroundStyle(ToaColor.textSecondary.opacity(0.55))
-            Text(platform.title)
-                .font(TOAFont.font(9, .medium))
-                .foregroundStyle(ToaColor.textSecondary.opacity(0.7))
+    private var fallbackIcon: String {
+        switch platform {
+        case .youtube: "play.rectangle"
+        case .x: "at"
+        case .facebook: "video"
+        case .instagram: "camera"
         }
-    }
-}
-
-struct InspectingCard: View {
-    var body: some View {
-        HStack(spacing: 12) {
-            TOASymbol(size: 30)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("نقرأ بيانات الفيديو…")
-                    .font(TOAFont.font(12.5, .semibold))
-                    .foregroundStyle(ToaColor.textPrimary)
-                Text("لحظات ويظهر العنوان والجودات المتاحة.")
-                    .font(TOAFont.caption)
-                    .foregroundStyle(ToaColor.textSecondary)
-            }
-            Spacer()
-        }
-        .padding(13)
-        .glassCard(radius: 14)
-    }
-}
-
-struct ErrorCard: View {
-    let message: String
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 13))
-                .foregroundStyle(ToaColor.warning)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("تعذّر تحضير الفيديو")
-                    .font(TOAFont.font(12, .semibold))
-                    .foregroundStyle(ToaColor.textPrimary)
-                Text(message)
-                    .font(TOAFont.small)
-                    .foregroundStyle(ToaColor.textSecondary)
-                    .textSelection(.enabled)
-            }
-            Spacer()
-        }
-        .padding(13)
-        .glassCard(radius: 14)
-    }
-}
-
-struct ActiveJobsCard: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("قيد التنزيل")
-                .font(TOAFont.h3)
-                .foregroundStyle(ToaColor.textPrimary)
-            ForEach(model.activeJobs) { job in
-                JobRow(job: job, compact: false)
-            }
-        }
-        .padding(12)
-        .glassCard(radius: 14)
-    }
-}
-
-struct StartGuide: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 14) {
-            VStack(alignment: .leading, spacing: 13) {
-                HStack(spacing: 7) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(ToaColor.accentText)
-                    Text("كيف تبدأ؟")
-                        .font(TOAFont.h3)
-                        .foregroundStyle(ToaColor.textPrimary)
-                }
-                step(1, "انسخ رابط المنشور", "YouTube · X · Facebook · Instagram — منشور واحد")
-                step(2, "الصقه في الحقل واضغط تحقق", "ستظهر معاينة الفيديو والجودات المتاحة.")
-                step(3, "اختر الصيغة والجودة ثم ابدأ", "يُحفظ الملف في مجلد الأفلام على جهازك.")
-                Text("Instagram يعمل عبر جلسة تسجيل دخولك في Chrome على هذا الجهاز فقط.")
-                    .font(TOAFont.font(9.5))
-                    .foregroundStyle(ToaColor.textSecondary.opacity(0.8))
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 6) {
-                    Image(systemName: "checkmark.shield")
-                        .font(.system(size: 10))
-                        .foregroundStyle(ToaColor.success)
-                    Text("محلي بالكامل · بلا تتبّع")
-                        .font(TOAFont.caption)
-                        .foregroundStyle(ToaColor.textSecondary)
-                }
-            }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            .glassCard(radius: 16)
-
-            VStack(alignment: .leading, spacing: 10) {
-                Text("الصيغ")
-                    .font(TOAFont.label)
-                    .foregroundStyle(ToaColor.textSecondary)
-                formatRow("film.stack", "Original-MKV", "أعلى جودة أصلية، الأفضل لـIINA")
-                formatRow("play.rectangle", "Apple-MP4", "H.264 وAAC، يعمل على QuickTime")
-                formatRow("sparkles.tv", "Max-MP4", "أعلى ترميز داخل MP4")
-                formatRow("waveform", "Audio-M4A", "الصوت فقط بصيغة AAC")
-                Divider().overlay(ToaColor.border)
-                HStack(spacing: 6) {
-                    Image(systemName: "folder")
-                    Text("~/Movies/YouTube Downloads")
-                        .environment(\.layoutDirection, .leftToRight)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                .font(TOAFont.font(9.5))
-                .foregroundStyle(ToaColor.textSecondary)
-                Spacer(minLength: 0)
-            }
-            .padding(16)
-            .frame(width: 300, alignment: .topLeading)
-            .glassCard(radius: 16)
-        }
-    }
-
-    private func step(_ n: Int, _ title: String, _ detail: String) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Text("\(n)")
-                .font(TOAFont.font(11, .bold))
-                .monospacedDigit()
-                .foregroundStyle(ToaColor.brandUiGreen)
-                .frame(width: 22, height: 22)
-                .background(Circle().fill(ToaColor.brandGold.opacity(0.85)))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(TOAFont.font(12.5, .semibold))
-                    .foregroundStyle(ToaColor.textPrimary)
-                Text(detail)
-                    .font(TOAFont.small)
-                    .foregroundStyle(ToaColor.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private func formatRow(_ icon: String, _ name: String, _ detail: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: icon)
-                .font(.system(size: 11))
-                .foregroundStyle(ToaColor.accentText)
-                .frame(width: 16)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(name)
-                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(ToaColor.textPrimary)
-                Text(detail)
-                    .font(TOAFont.font(9.5))
-                    .foregroundStyle(ToaColor.textSecondary)
-                    .lineLimit(1)
-            }
-        }
-    }
-}
-
-struct QuickFacts: View {
-    var body: some View {
-        HStack(spacing: 10) {
-            fact("speedometer", "سرعات متوازية", "4 أو 8 أو 16 جزءًا")
-            fact("4k.tv", "حتى 8K", "بحدّ أعلى تختاره")
-            fact("arrow.triangle.2.circlepath", "استكمال", "يكمل الملف الناقص")
-            fact("lock.shield", "محلي", "بلا حسابات أو تتبّع")
-        }
-    }
-
-    private func fact(_ icon: String, _ title: String, _ detail: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: icon)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(ToaColor.accentText)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(title)
-                    .font(TOAFont.font(10.5, .semibold))
-                    .foregroundStyle(ToaColor.textPrimary)
-                Text(detail)
-                    .font(TOAFont.font(9.5))
-                    .foregroundStyle(ToaColor.textSecondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .frame(maxWidth: .infinity)
-        .glassCard(radius: 12)
-    }
-}
-
-struct JobRow: View {
-    @Environment(AppModel.self) private var model
-    let job: DownloadJob
-    var compact: Bool
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Thumbnail(url: job.video.thumbnail, platform: job.video.resolvedPlatform)
-                .frame(width: compact ? 66 : 84, height: compact ? 37 : 47)
-                .clipShape(.rect(cornerRadius: 6))
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(job.video.title)
-                        .font(TOAFont.font(11.5, .medium))
-                        .foregroundStyle(ToaColor.textPrimary)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    StateBadge(state: job.state)
-                }
-
-                if job.isActive {
-                    ProgressView(value: job.progress)
-                        .progressViewStyle(.linear)
-                        .tint(ToaColor.brandGold)
-                        .controlSize(.small)
-                    HStack(spacing: 6) {
-                        Text(job.detail.isEmpty ? "…" : job.detail)
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                        Spacer()
-                        Text("\(Int(job.progress * 100))٪")
-                            .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                            .monospacedDigit()
-                    }
-                } else {
-                    HStack(spacing: 6) {
-                        Text(job.profile.name)
-                        Text("·")
-                        Text(job.quality == .maximum ? "أقصى جودة" : job.quality.short)
-                        Spacer()
-                        if job.state == .finished {
-                            Button("فتح") { model.open(job) }
-                                .buttonStyle(.link).font(.system(size: 10))
-                            Button("إظهار") { model.reveal(job) }
-                                .buttonStyle(.link).font(.system(size: 10))
-                        }
-                    }
-                    .font(TOAFont.font(9.5))
-                    .foregroundStyle(ToaColor.textSecondary)
-                }
-            }
-
-            if job.isActive {
-                Button {
-                    model.cancel(job)
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .help("إلغاء التنزيل")
-            }
-        }
-        .padding(7)
-        .background(ToaColor.surface.opacity(0.45), in: .rect(cornerRadius: 9))
-    }
-}
-
-struct CompactJobRow: View {
-    @Environment(AppModel.self) private var model
-    let job: DownloadJob
-
-    var body: some View {
-        HStack(spacing: 9) {
-            Thumbnail(url: job.video.thumbnail, platform: job.video.resolvedPlatform)
-                .frame(width: 54, height: 30)
-                .clipShape(.rect(cornerRadius: 5))
-            Text(job.video.title)
-                .font(TOAFont.font(11))
-                .foregroundStyle(ToaColor.textPrimary)
-                .lineLimit(1)
-            Spacer(minLength: 6)
-            Text(job.profile.name)
-                .font(TOAFont.font(9))
-                .foregroundStyle(ToaColor.textSecondary.opacity(0.75))
-            StateBadge(state: job.state)
-            if job.state == .finished {
-                Button {
-                    model.open(job)
-                } label: {
-                    Image(systemName: "play.circle")
-                        .font(.system(size: 13))
-                        .foregroundStyle(ToaColor.accentText)
-                }
-                .buttonStyle(.plain)
-                .help("فتح الملف")
-            }
-        }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 5)
-        .background(ToaColor.surface.opacity(0.4), in: .rect(cornerRadius: 8))
     }
 }
 
@@ -591,12 +365,11 @@ struct PlatformBadge: View {
 
     var body: some View {
         Text(platform.short)
-            .font(TOAFont.font(8.5, .bold))
+            .font(.system(size: 8, weight: .bold))
             .foregroundStyle(color)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 1.5)
-            .background(color.opacity(0.14), in: .capsule)
-            .overlay { Capsule().strokeBorder(color.opacity(0.35), lineWidth: 0.8) }
+            .padding(.horizontal, 4)
+            .frame(height: 15)
+            .background(color.opacity(0.1), in: .capsule)
     }
 
     private var color: Color {
@@ -613,31 +386,23 @@ struct StateBadge: View {
     let state: DownloadJob.State
 
     var body: some View {
-        Label(label, systemImage: icon)
-            .font(TOAFont.font(8.5, .medium))
+        Text(label)
+            .font(.system(size: 9, weight: .medium))
             .foregroundStyle(color)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 2)
-            .background(color.opacity(0.12), in: .capsule)
+            .padding(.horizontal, 6)
+            .frame(height: 18)
+            .background(color.opacity(0.1), in: .capsule)
     }
 
     private var label: String {
         switch state {
-        case .queued: "بالانتظار"
+        case .queued: "في الانتظار"
         case .preparing: "تجهيز"
         case .downloading: "تنزيل"
         case .processing: "معالجة"
-        case .finished: "جاهز"
-        case .failed: "فشل"
+        case .finished: "مكتمل"
+        case .failed: "تعذّر"
         case .cancelled: "ملغى"
-        }
-    }
-    private var icon: String {
-        switch state {
-        case .finished: "checkmark"
-        case .failed: "exclamationmark"
-        case .cancelled: "slash"
-        default: "arrow.down"
         }
     }
     private var color: Color {
@@ -650,16 +415,19 @@ struct StateBadge: View {
     }
 }
 
-extension Int {
-    var videoClock: String {
-        let h = self / 3600, m = (self % 3600) / 60, s = self % 60
-        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
-    }
-    var shortCount: String {
-        switch self {
-        case 1_000_000...: String(format: "%.1fM", Double(self) / 1_000_000)
-        case 1_000...: String(format: "%.1fK", Double(self) / 1_000)
-        default: "\(self)"
-        }
+extension Notification.Name {
+    static let openLibrary = Notification.Name("toa.openLibrary")
+}
+
+struct RowButtonStyle: ButtonStyle {
+    var accent = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 10, weight: .medium))
+            .padding(.horizontal, 8)
+            .frame(height: 22)
+            .foregroundStyle(accent ? ToaColor.brandGoldInk : ToaColor.textPrimary)
+            .background(ToaColor.surface.opacity(configuration.isPressed ? 0.5 : 0.8), in: .rect(cornerRadius: 5))
+            .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(ToaColor.border, lineWidth: 1) }
     }
 }

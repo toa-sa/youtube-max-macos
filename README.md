@@ -1,7 +1,7 @@
-# YouTube Max — macOS
+# TOA Max — macOS
 
-واجهة ماك أصلية (SwiftUI) لتنزيل مقطع واحد من **YouTube** أو **X (تويتر)** أو **Facebook**
-أو **Instagram** بالصيغة والجودة التي تختارها. مبنية على `yt-dlp` و`FFmpeg`، بتصميم زجاجي يناسب macOS 27.
+واجهة ماك أصلية (SwiftUI) لتنزيل الفيديو من **YouTube** أو **X (تويتر)** أو **Facebook**
+أو **Instagram**، بالصيغة والجودة التي تختارها. مبنية على `yt-dlp` و`FFmpeg`، بتصميم زجاجي يناسب macOS 27.
 
 مبنية على العمل الأصلي [ikhd/youtube-max-downloader](https://github.com/ikhd/youtube-max-downloader)
 لصاحبه **Khalid (ikhd)**، وتستخدم أدواته نفسها. الشكر له على الأساس الذي بُني عليه هذا التطبيق.
@@ -12,9 +12,9 @@
 
 نسخة جاهزة للماك بلا بناء من صفحة الإصدارات:
 
-<https://github.com/toa-sa/youtube-max-macos/releases/latest>
+<https://github.com/toa-sa/toa-max-macos/releases/latest>
 
-نزّل ملف `YouTube-Max-1.1-macOS.zip`، وفكّه، ثم افتح التطبيق. إن ظهر تحذير Gatekeeper، اتبع «إن ظهر تحذير عند الفتح» أدناه.
+نزّل ملف `TOA-Max-1.2-macOS.zip`، وفكّه، ثم افتح التطبيق. إن ظهر تحذير Gatekeeper، اتبع «إن ظهر تحذير عند الفتح» أدناه.
 
 ## ما يفعله
 
@@ -37,7 +37,7 @@
 ```sh
 brew install yt-dlp ffmpeg deno
 ./build.sh
-open "build/YouTube Max.app"
+open "build/TOA Max.app"
 ```
 
 `aria2c` اختياري لوضع «توربو»: `brew install aria2`.
@@ -48,7 +48,7 @@ open "build/YouTube Max.app"
 
 التطبيق موقّع توقيعًا محليًا (ad-hoc) لا بشهادة Apple، لذلك قد يمنعه Gatekeeper عند أول فتح:
 
-> “YouTube Max” cannot be opened because the developer cannot be verified.
+> “TOA Max” cannot be opened because the developer cannot be verified.
 
 هذا متوقع لأي تطبيق يُبنى محليًا. اختر أحد الحلّين:
 
@@ -63,14 +63,14 @@ open "build/YouTube Max.app"
 **2) من Terminal**
 
 ```sh
-xattr -dr com.apple.quarantine "build/YouTube Max.app"
-open "build/YouTube Max.app"
+xattr -dr com.apple.quarantine "build/TOA Max.app"
+open "build/TOA Max.app"
 ```
 
 إذا نقلت التطبيق إلى مجلد التطبيقات، استخدم المسار الجديد:
 
 ```sh
-xattr -dr com.apple.quarantine "/Applications/YouTube Max.app"
+xattr -dr com.apple.quarantine "/Applications/TOA Max.app"
 ```
 
 لا تحمّل نسخة من مصدر غير هذا المستودع، ولا تُعطّل Gatekeeper للنظام كله.
@@ -105,3 +105,22 @@ MIT — انظر `LICENSE` و`NOTICE`.
 واجهة ماك مبنية على العمل الأصلي المذكور أعلاه، بموجب رخصة MIT.
 
 يعتمد كذلك على أدوات مفتوحة المصدر: yt-dlp (Unlicense)، FFmpeg (LGPL/GPL)، Cairo (OFL).
+
+## المظهر والهوية
+
+- المظهر: تلقائي / فاتح / فحمي، من الإعدادات أو قائمة «المظهر».
+- السطوح: صفحة `#F2F3EF`، محتوى `#FAFAF7`، أخضر `#0D3B2E`، ذهبي `#C79A2E`، Cairo للعربي وMontserrat للأرقام.
+- شعار TOA Digital الرسمي في الشريط الجانبي والحالة الفاضية والإعدادات، بلا تعديل.
+
+## تحديث الأدوات (مهم للاستمرارية)
+
+```sh
+brew upgrade yt-dlp ffmpeg deno
+```
+
+yt-dlp يحدّث مستخرجات المنصات باستمرار. التطبيق يعيد المحاولة تلقائيًا بصيغة بديلة
+إذا اختفت صيغة من الموقع، ويعرض سبب التعذّر بالعربي عندما يتوقف كل شيء.
+
+## الحذف
+
+لكل صف زر حذف ظاهر. يخيّرك بين نقل الملف إلى سلة المهملات أو إزالة السجل فقط.

@@ -140,16 +140,16 @@ enum Metadata {
     static func processMessage(_ stderr: String) -> String {
         let lower = stderr.lowercased()
         if lower.contains("cookies database") || lower.contains("could not find") && lower.contains("cookies") {
-            return "لم يجد التطبيق جلسة تسجيل دخول في المتصفح. افتح Chrome وتأكد أنك مسجّل الدخول في إنستقرام، ثم أعد المحاولة."
+            return "لم يجد التطبيق جلسة تسجيل دخول في المتصفح. افتح Chrome وتأكد أنك مسجّل الدخول في إنستقرام، ثم إعادة المحاولة."
         }
         if lower.contains("empty media response") || lower.contains("login required") {
-            return "إنستقرام يطلب تسجيل دخول لهذا المنشور. سجّل الدخول في Chrome ثم أعد المحاولة."
+            return "إنستقرام يطلب تسجيل دخول لهذا المنشور. سجّل الدخول في Chrome ثم إعادة المحاولة."
         }
         let lines = stderr.split(separator: "\n").map(String.init)
         let meaningful = lines.last { line in
             !line.hasPrefix("[debug]") && !line.trimmingCharacters(in: .whitespaces).isEmpty
         }
-        return meaningful?.replacingOccurrences(of: "ERROR: ", with: "") ?? "فشل تنفيذ yt-dlp."
+        return meaningful?.replacingOccurrences(of: "ERROR: ", with: "") ?? "تعذّر تنفيذ yt-dlp."
     }
 }
 
@@ -252,7 +252,67 @@ final class DownloadRunner: @unchecked Sendable {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         send(.preparing, 0, "تجهيز التنزيل…")
 
-        let args = BrowserCookies.arguments(for: job.video) + arguments(for: job, folder: folder)
+        var attempt = 0
+        while true {
+            let override: String? = attempt == 0 ? nil : fallbackFormat(for: job)
+            let args = BrowserCookies.arguments(for: job.video)
+                + arguments(for: job, folder: folder, formatOverride: override)
+            let wrapped: @Sendable (DownloadJob.State, Double?, String?, String?) -> Void = { state, progress, detail, path in
+                emit(DownloadUpdate(id: job.id, state: state, progress: progress, detail: detail, outputPath: path))
+            }
+            let result = await run(ytdlp: ytdlp, args: args, emit: wrapped)
+
+            if result.cancelled {
+                send(.cancelled, nil, "أُلغي التنزيل")
+                return
+            }
+
+            if result.status == 0,
+               let path = result.path,
+               FileManager.default.fileExists(atPath: path),
+               ((try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.intValue ?? 0) > 0 {
+                send(.finished, 1, "اكتمل التنزيل", path)
+                return
+            }
+
+            if result.status == 0 {
+                send(.failed("لم يتم العثور على الملف النهائي في مجلد التنزيل."), 0, "تعذّر التحقق")
+                return
+            }
+
+            let message = result.error ?? "تعذّر التنزيل (رمز \(result.status))."
+            let retryable = attempt == 0 && DownloadRunner.isFormatMismatch(message)
+            if retryable {
+                attempt += 1
+                send(.preparing, 0, "تغيّرت صيغة الموقع، نعيد المحاولة بصيغة بديلة…")
+                continue
+            }
+            send(.failed(message), 0, "لم يكتمل")
+            return
+        }
+    }
+
+    /// Sites move formats around. If the requested combination disappears,
+    /// let yt-dlp pick the best complete file instead of failing the job.
+    private func fallbackFormat(for job: DownloadJob) -> String {
+        job.profile.isAudio ? "ba/b" : "bv*+ba/b"
+    }
+
+    static func isFormatMismatch(_ message: String) -> Bool {
+        let lower = message.lowercased()
+        return lower.contains("requested format is not available")
+            || lower.contains("no video formats found")
+            || lower.contains("requested format not available")
+    }
+
+    private struct AttemptResult {
+        let status: Int32
+        let error: String?
+        let path: String?
+        let cancelled: Bool
+    }
+
+    private func run(ytdlp: String, args: [String], emit: @escaping @Sendable (DownloadJob.State, Double?, String?, String?) -> Void) async -> AttemptResult {
         let handle = Process()
         handle.executableURL = URL(fileURLWithPath: ytdlp)
         handle.arguments = args
@@ -263,6 +323,7 @@ final class DownloadRunner: @unchecked Sendable {
         let outPipe = Pipe(), errPipe = Pipe()
         handle.standardOutput = outPipe
         handle.standardError = errPipe
+
         lock.lock()
         process = handle
         lock.unlock()
@@ -271,14 +332,10 @@ final class DownloadRunner: @unchecked Sendable {
             try handle.run()
         } catch {
             lock.lock(); process = nil; lock.unlock()
-            send(.failed(error.localizedDescription), 0, "تعذّر التشغيل")
-            return
+            return AttemptResult(status: -1, error: error.localizedDescription, path: nil, cancelled: false)
         }
 
-        let emitter = UpdateEmitter { state, progress, detail, path in
-            emit(DownloadUpdate(id: job.id, state: state, progress: progress,
-                                detail: detail, outputPath: path))
-        }
+        let emitter = UpdateEmitter(send: emit)
         let outTask = Task.detached(priority: .utility) {
             do {
                 for try await line in outPipe.fileHandleForReading.bytes.lines {
@@ -302,30 +359,18 @@ final class DownloadRunner: @unchecked Sendable {
         _ = await outTask.value
         _ = await errTask.value
         let status = handle.terminationStatus
+
         lock.lock()
         process = nil
         let wasCancelled = cancelled
         lock.unlock()
 
-        if wasCancelled {
-            send(.cancelled, nil, "أُلغي التنزيل")
-            return
-        }
-        if status == 0 {
-            let path = await emitter.finalPath
-            if let path, FileManager.default.fileExists(atPath: path),
-               (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.intValue ?? 0 > 0 {
-                send(.finished, 1, "اكتمل التنزيل", path)
-            } else {
-                send(.failed("لم يتم العثور على الملف النهائي في مجلد التنزيل."), 0, "فشل التحقق")
-            }
-        } else {
-            let message = await emitter.lastError
-            send(.failed(message ?? "فشل التنزيل (رمز \(status))."), 0, "لم يكتمل")
-        }
+        let path = await emitter.finalPath
+        let error = await emitter.lastError
+        return AttemptResult(status: status, error: error, path: path, cancelled: wasCancelled)
     }
 
-    private func arguments(for job: DownloadJob, folder: URL) -> [String] {
+    private func arguments(for job: DownloadJob, folder: URL, formatOverride: String? = nil) -> [String] {
         var args = [
             "--ignore-config", "--no-playlist", "--no-overwrites", "--continue",
             "--remote-components", "ejs:npm",
@@ -344,6 +389,9 @@ final class DownloadRunner: @unchecked Sendable {
         // height cap on `ba` matches nothing and makes yt-dlp fail the whole request.
         let height = job.quality.rawValue > 0 ? "[height<=\(job.quality.rawValue)]" : ""
         let format: String
+        if let formatOverride {
+            format = formatOverride
+        } else {
         switch job.profile {
         case .audioM4A:
             format = "ba[ext=m4a]/ba/b"
@@ -361,6 +409,7 @@ final class DownloadRunner: @unchecked Sendable {
         case .originalMKV:
             format = "bv\(height)+ba/b\(height)"
             args += ["--merge-output-format", "mkv", "--remux-video", "mkv", "-f", format]
+        }
         }
 
         // Only YouTube reliably exposes height; other sites would print "NAp".
@@ -425,14 +474,20 @@ private actor UpdateEmitter {
         }
     }
 
+    static func size(_ bytes: Double) -> String {
+        if bytes >= 1_048_576 {
+            return String(format: "%.1f", bytes / 1_048_576) + " م.ب"
+        }
+        return String(format: "%.0f", bytes / 1024) + " ك.ب"
+    }
+
     static func detail(downloaded: Double, total: Double?, speed: Double?) -> String {
-        let size = ByteCountFormatter.string(fromByteCount: Int64(downloaded), countStyle: .file)
-        var text = "تم تنزيل \(size)"
+        var text = "تم تنزيل \(size(downloaded))"
         if let total, total > 0 {
-            text += " من \(ByteCountFormatter.string(fromByteCount: Int64(total), countStyle: .file))"
+            text += " من \(size(total))"
         }
         if let speed, speed > 0 {
-            text += " · \(ByteCountFormatter.string(fromByteCount: Int64(speed), countStyle: .file))/ث"
+            text += " · \(size(speed))/ث"
         }
         return text
     }

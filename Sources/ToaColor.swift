@@ -9,12 +9,12 @@ import AppKit
 
 public enum ToaColor {
     // Light/dark pairs: follow the system appearance.
-    public static let background = adaptive(light: Color(.sRGB, red: 0.9804, green: 0.9804, blue: 0.9686, opacity: 1),
-                                        dark: Color(.sRGB, red: 0.0078, green: 0.0588, blue: 0.0392, opacity: 1))
-    public static let surface = adaptive(light: Color(.sRGB, red: 1.0000, green: 1.0000, blue: 1.0000, opacity: 1),
-                                        dark: Color(.sRGB, red: 0.0118, green: 0.1529, blue: 0.0941, opacity: 1))
+    public static let background = adaptive(light: Color(.sRGB, red: 0.9490, green: 0.9529, blue: 0.9373, opacity: 1),
+                                        dark: Color(.sRGB, red: 0.0784, green: 0.0902, blue: 0.0824, opacity: 1))
+    public static let surface = adaptive(light: Color(.sRGB, red: 0.9804, green: 0.9804, blue: 0.9686, opacity: 1),
+                                        dark: Color(.sRGB, red: 0.1098, green: 0.1255, blue: 0.1176, opacity: 1))
     public static let surfaceSunken = adaptive(light: Color(.sRGB, red: 0.9490, green: 0.9529, blue: 0.9373, opacity: 1),
-                                        dark: Color(.sRGB, red: 0.0196, green: 0.2000, blue: 0.1294, opacity: 1))
+                                        dark: Color(.sRGB, red: 0.0588, green: 0.0706, blue: 0.0627, opacity: 1))
     public static let textPrimary = adaptive(light: Color(.sRGB, red: 0.1216, green: 0.1647, blue: 0.1529, opacity: 1),
                                         dark: Color(.sRGB, red: 0.9882, green: 0.9765, blue: 0.9490, opacity: 1))
     public static let textSecondary = adaptive(light: Color(.sRGB, red: 0.3569, green: 0.4000, blue: 0.3882, opacity: 1),
@@ -42,6 +42,8 @@ public enum ToaColor {
     public static let brandUiGreen = Color(.sRGB, red: 0.0510, green: 0.2314, blue: 0.1804, opacity: 1)
     public static let brandGold = Color(.sRGB, red: 0.7804, green: 0.6039, blue: 0.1804, opacity: 1)
     public static let brandGoldInk = Color(.sRGB, red: 0.5412, green: 0.4157, blue: 0.1176, opacity: 1)
+    public static let brandHeading = adaptive(light: Color(.sRGB, red: 0.0510, green: 0.2314, blue: 0.1804, opacity: 1),
+                                              dark: Color(.sRGB, red: 0.9490, green: 0.8314, blue: 0.5843, opacity: 1))
     public static let brandIvory = Color(.sRGB, red: 0.9882, green: 0.9765, blue: 0.9490, opacity: 1)
     public static let brandIconTile = Color(.sRGB, red: 0.9176, green: 0.9451, blue: 0.9294, opacity: 1)
 

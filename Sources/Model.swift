@@ -116,9 +116,21 @@ enum DownloadSpeed: Int, CaseIterable, Identifiable, Codable {
     }
     var detail: String {
         switch self {
-        case .balanced: "٤ أجزاء متوازية"
-        case .fast: "٨ أجزاء متوازية"
-        case .turbo: "١٦ جزءًا + aria2c"
+        case .balanced: "4 أجزاء متوازية"
+        case .fast: "8 أجزاء متوازية"
+        case .turbo: "16 جزءًا + aria2c"
+        }
+    }
+}
+
+enum AppTheme: String, CaseIterable, Identifiable {
+    case system, light, charcoal
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .system: "تلقائي"
+        case .light: "فاتح"
+        case .charcoal: "فحمي"
         }
     }
 }
@@ -211,6 +223,10 @@ final class AppModel {
     var toolsDetail = "جارٍ الفحص…"
     var downloadFolder: URL
     var toast: String?
+    var showPalette = false
+    var sidebarVisible = true
+    var inspectorVisible = true
+    var selectedJobID: UUID?
 
     @ObservationIgnored private var active: [UUID: DownloadRunner] = [:]
     @ObservationIgnored private var history: [DownloadJob] = []
@@ -228,12 +244,19 @@ final class AppModel {
     }
 
     func start() async {
+        if selectedJobID == nil, let first = jobs.first {
+            selectedJobID = first.id
+        }
         await checkTools()
         try? FileManager.default.createDirectory(at: downloadFolder, withIntermediateDirectories: true)
-        if let arg = CommandLine.arguments.dropFirst().first(where: { $0.hasPrefix("https://") }) {
+        let args = Array(CommandLine.arguments.dropFirst())
+        if let arg = args.first(where: { $0.hasPrefix("https://") }) {
             try? await Task.sleep(for: .milliseconds(800))
             urlText = arg
             await inspect()
+            if args.contains("--download"), info != nil {
+                enqueue()
+            }
         }
     }
 
@@ -282,6 +305,8 @@ final class AppModel {
         guard let info else { return }
         let job = DownloadJob(video: info, profile: profile, quality: quality, speed: speed)
         jobs.insert(job, at: 0)
+        selectedJobID = job.id
+        self.info = nil
         start(job)
     }
 
@@ -319,6 +344,52 @@ final class AppModel {
             history.removeAll { $0.id == jobs[idx].id }
             history.insert(jobs[idx], at: 0)
             saveHistory()
+        }
+        updateDock()
+    }
+
+    /// Dock badge shows the leading active download percentage.
+    private func updateDock() {
+        let leading = jobs.first(where: \.isActive)
+        if let leading {
+            NSApp.dockTile.badgeLabel = "\(Int(leading.progress * 100))%"
+        } else {
+            NSApp.dockTile.badgeLabel = nil
+        }
+    }
+
+    func openFolder() {
+        NSWorkspace.shared.open(downloadFolder)
+    }
+
+    var selectedJob: DownloadJob? {
+        guard let id = selectedJobID else { return nil }
+        return jobs.first { $0.id == id }
+    }
+
+    func remove(_ job: DownloadJob) {
+        jobs.removeAll { $0.id == job.id }
+        history.removeAll { $0.id == job.id }
+        if selectedJobID == job.id { selectedJobID = nil }
+        saveHistory()
+        updateDock()
+    }
+
+    /// Moves the finished file to the Trash, then drops the row.
+    func trash(_ job: DownloadJob) {
+        if let path = job.outputPath, FileManager.default.fileExists(atPath: path) {
+            try? FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil)
+        }
+        remove(job)
+    }
+
+    func retrySelected() {
+        if let id = selectedJobID, let job = jobs.first(where: { $0.id == id }), !job.isActive {
+            retry(job)
+        } else if let failed = jobs.first(where: { job in
+            if case .failed = job.state { return true } else { return false }
+        }) {
+            retry(failed)
         }
     }
 
@@ -569,6 +640,13 @@ enum Tools {
         return paths.first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
+    static func version(_ name: String) async -> String? {
+        guard let path = find(name) else { return nil }
+        guard let out = try? await ProcessRunner.run(path, ["--version"], timeout: 15) else { return nil }
+        let text = out.stdout.isEmpty ? out.stderr : out.stdout
+        return text.split(separator: "\n").first.map(String.init)?.trimmingCharacters(in: .whitespaces)
+    }
+
     static func report() async -> Report {
         let required = ["yt-dlp", "ffmpeg", "ffprobe", "deno"]
         let missing = required.filter { find($0) == nil }
@@ -576,5 +654,32 @@ enum Tools {
             return Report(ready: true, text: "كل الأدوات جاهزة: yt-dlp، FFmpeg، Deno.")
         }
         return Report(ready: false, text: "ناقص: \(missing.joined(separator: "، ")). ثبّتها بالأمر: brew install \(missing.filter { $0 != "ffprobe" }.joined(separator: " "))")
+    }
+}
+
+extension Int {
+    var videoClock: String {
+        let h = self / 3600, m = (self % 3600) / 60, s = self % 60
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+    }
+    var shortCount: String {
+        switch self {
+        case 1_000_000...: String(format: "%.1fM", Double(self) / 1_000_000)
+        case 1_000...: String(format: "%.1fK", Double(self) / 1_000)
+        default: "\(self)"
+        }
+    }
+}
+
+extension Date {
+    /// Arabic month, Latin digits, 12-hour clock (identity rule).
+    var toaStamp: String {
+        let months = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو",
+                      "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"]
+        let c = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: self)
+        let hour = c.hour ?? 0
+        let h12 = hour % 12 == 0 ? 12 : hour % 12
+        let suffix = hour < 12 ? "ص" : "م"
+        return "\(c.day ?? 0) \(months[max(0, min(11, (c.month ?? 1) - 1))]) \(c.year ?? 0) · \(h12):\(String(format: "%02d", c.minute ?? 0)) \(suffix)"
     }
 }
