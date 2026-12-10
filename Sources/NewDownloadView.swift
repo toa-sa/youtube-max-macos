@@ -61,14 +61,35 @@ struct QueueView: View {
             .font(TOAFont.font(10.5))
             .focusEffectDisabled()
 
-            Spacer()
-
             if let active = activeJobs.first {
-                Text(active.detail.isEmpty ? "…" : active.detail)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(ToaColor.brandGold)
+                        .frame(width: 6, height: 6)
+                    Text("جارٍ التنزيل")
+                        .font(TOAFont.font(9.5, .semibold))
+                        .foregroundStyle(ToaColor.brandGoldInk)
+                    Text(active.video.title)
+                        .font(TOAFont.font(9.5))
+                        .foregroundStyle(ToaColor.textSecondary)
+                        .lineLimit(1)
+                        .frame(maxWidth: 170, alignment: .leading)
+                    ProgressView(value: active.progress)
+                        .tint(ToaColor.brandGold)
+                        .controlSize(.small)
+                        .frame(width: 96)
+                    Text("\(Int(active.progress * 100))%")
+                        .font(TOAFont.latin(9, .bold))
+                        .foregroundStyle(ToaColor.brandGoldInk)
+                        .monospacedDigit()
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 28)
+                .background(ToaColor.brandGold.opacity(0.1), in: .capsule)
+                .overlay { Capsule().strokeBorder(ToaColor.brandGold.opacity(0.35), lineWidth: 1) }
             }
+
+            Spacer()
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
@@ -403,6 +424,7 @@ struct StateBadge: View {
 
 extension Notification.Name {
     static let openLibrary = Notification.Name("toa.openLibrary")
+    static let openQueue = Notification.Name("toa.openQueue")
 }
 
 struct RowButtonStyle: ButtonStyle {

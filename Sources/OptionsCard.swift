@@ -3,9 +3,9 @@ import SwiftUI
 struct InspectorView: View {
     @Environment(AppModel.self) private var model
     @State private var pendingDelete: DownloadJob?
-    @AppStorage("appTheme") private var appTheme = AppTheme.system.rawValue
+    @Environment(\.colorScheme) private var scheme
 
-    private var charcoal: Bool { AppTheme(rawValue: appTheme) == .charcoal }
+    private var charcoal: Bool { scheme == .dark }
     private var selectedFill: Color { charcoal ? ToaColor.brandGold.opacity(0.16) : ToaColor.brandUiGreen }
     private var selectedBorder: Color { charcoal ? ToaColor.brandGold.opacity(0.45) : .clear }
 

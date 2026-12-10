@@ -157,6 +157,9 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .openLibrary)) { _ in
             section = .library
         }
+        .onReceive(NotificationCenter.default.publisher(for: .openQueue)) { _ in
+            section = .queue
+        }
     }
 
     @State private var libraryQuery = ""
@@ -207,11 +210,11 @@ struct SidebarView: View {
     @Environment(AppModel.self) private var model
     @Binding var section: SidebarSection
     @Environment(\.openSettings) private var openSettings
-    @AppStorage("appTheme") private var appTheme = AppTheme.system.rawValue
+    @Environment(\.colorScheme) private var scheme
 
-    private var charcoal: Bool { AppTheme(rawValue: appTheme) == .charcoal }
+    private var charcoal: Bool { scheme == .dark }
     private var sideColor: Color {
-        charcoal ? Color(.sRGB, red: 0.1098, green: 0.1255, blue: 0.1176, opacity: 1) : ToaColor.brandUiGreen
+        charcoal ? ToaColor.surface : ToaColor.brandUiGreen
     }
 
     var body: some View {
@@ -361,6 +364,11 @@ struct AppCommands: Commands {
         }
 
         CommandGroup(after: .sidebar) {
+            Button("التنزيلات") { NotificationCenter.default.post(name: .openQueue, object: nil) }
+                .keyboardShortcut("1", modifiers: .command)
+            Button("المكتبة") { NotificationCenter.default.post(name: .openLibrary, object: nil) }
+                .keyboardShortcut("2", modifiers: .command)
+            Divider()
             Button("لوحة الأوامر") { model.showPalette.toggle() }
                 .keyboardShortcut("k", modifiers: .command)
             Button("إظهار المفتش") { model.inspectorVisible.toggle() }

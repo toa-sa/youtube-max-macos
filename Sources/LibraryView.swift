@@ -3,7 +3,6 @@ import SwiftUI
 struct LibraryView: View {
     @Environment(AppModel.self) private var model
     @State private var query = ""
-    @State private var selection: UUID?
     @State private var pendingDelete: DownloadJob?
 
     private var items: [DownloadJob] {
@@ -18,117 +17,30 @@ struct LibraryView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 10))
-                    .foregroundStyle(ToaColor.textSecondary)
-                TextField("بحث بالعنوان أو القناة", text: $query)
-                    .textFieldStyle(.plain)
-                    .font(TOAFont.font(11))
-                    .frame(width: 220)
-                Spacer()
-                Text("\(items.count) عنصر")
-                    .font(TOAFont.font(10))
-                    .foregroundStyle(ToaColor.textSecondary)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .background(ToaColor.surface)
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(ToaColor.border).frame(height: 1)
-            }
-
+        VStack(spacing: 0) {
+            searchBar
+            header
             if items.isEmpty {
                 emptyState
             } else {
-                Table(items, selection: $selection) {
-                    TableColumn("العنوان") { job in
-                        HStack(spacing: 7) {
-                            Text(job.video.title)
-                                .font(TOAFont.font(11.5, .medium))
-                                .lineLimit(1)
-                            Spacer(minLength: 0)
-                        }
-                        .contextMenu {
-                            if job.state == .finished {
-                                Button("فتح") { model.open(job) }
-                                Button("إظهار في Finder") { model.reveal(job) }
-                            }
-                            if case .failed = job.state {
-                                Button("إعادة المحاولة") { model.retry(job) }
-                            }
-                            Divider()
-                            Button("نقل الملف إلى سلة المهملات", role: .destructive) { pendingDelete = job }
-                            Button("إزالة من القائمة") { model.remove(job) }
-                        }
-                    }
-                    .width(min: 220, ideal: 360)
-
-                    TableColumn("المنصة") { job in
-                        PlatformBadge(platform: job.video.resolvedPlatform)
-                    }
-                    .width(70)
-
-                    TableColumn("الصيغة") { job in
-                        Text(job.profile.name)
-                            .font(TOAFont.latin(9.5))
-                    }
-                    .width(90)
-
-                    TableColumn("الجودة") { job in
-                        Text(job.quality == .maximum ? "الأقصى" : "\(job.quality.rawValue)p")
-                            .font(TOAFont.font(9.5))
-                    }
-                    .width(70)
-
-                    TableColumn("الحالة") { job in
-                        StateBadge(state: job.state)
-                    }
-                    .width(80)
-
-                    TableColumn("التاريخ") { job in
-                        Text((job.finishedAt ?? job.startedAt).toaStamp)
-                            .font(TOAFont.font(9.5))
-                            .foregroundStyle(ToaColor.textSecondary)
-                    }
-                    .width(120)
-
-                    TableColumn("") { job in
-                        Button {
-                            pendingDelete = job
-                        } label: {
-                            Image(systemName: "trash")
-                                .font(.system(size: 9.5, weight: .medium))
-                                .foregroundStyle(ToaColor.error.opacity(0.9))
-                        }
-                        .buttonStyle(.plain)
-                        .help("حذف")
-                    }
-                    .width(26)
-                }
-                .tableStyle(.inset(alternatesRowBackgrounds: true))
-                .onChange(of: selection) { _, newValue in
-                    model.selectedJobID = newValue
-                    if newValue != nil && !model.inspectorVisible {
-                        model.inspectorVisible = true
-                    }
-                }
-                .contextMenu(forSelectionType: UUID.self) { ids in
-                    if let id = ids.first, let job = items.first(where: { $0.id == id }) {
-                        if job.state == .finished {
-                            Button("فتح") { model.open(job) }
-                            Button("إظهار في Finder") { model.reveal(job) }
-                        }
-                        if case .failed = job.state {
-                            Button("إعادة المحاولة") { model.retry(job) }
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(items) { job in
+                            row(job)
+                                .padding(.horizontal, 16)
+                                .background(model.selectedJobID == job.id ? ToaColor.brandGold.opacity(0.13) : Color.clear)
+                                .overlay(alignment: .bottom) {
+                                    Rectangle().fill(ToaColor.border.opacity(0.6)).frame(height: 1)
+                                }
+                                .contextMenu { menu(job) }
                         }
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 12)
+                .background(ToaColor.surface)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(ToaColor.surface)
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
@@ -136,7 +48,7 @@ struct LibraryView: View {
                 } label: {
                     Label("فتح المجلد", systemImage: "folder")
                 }
-                if let job = items.first(where: { $0.id == selection }) {
+                if let job = items.first(where: { $0.id == model.selectedJobID }) {
                     Button(role: .destructive) {
                         pendingDelete = job
                     } label: {
@@ -150,18 +62,118 @@ struct LibraryView: View {
         }
     }
 
-    private var emptyState: some View {
-        VStack(spacing: 10) {
-            TOASymbol(size: 56)
-                .opacity(0.9)
-            Text(query.isEmpty ? "لا توجد تنزيلات بعد" : "لا نتائج")
-                .font(TOAFont.font(15, .bold))
-                .foregroundStyle(ToaColor.textPrimary)
-            Text(query.isEmpty ? "ابدأ من التنزيلات وستظهر الملفات هنا." : "جرّب كلمة أخرى.")
-                .font(TOAFont.font(10.5))
+    private var searchBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 10))
+                .foregroundStyle(ToaColor.textSecondary)
+            TextField("بحث بالعنوان أو القناة", text: $query)
+                .textFieldStyle(.plain)
+                .font(TOAFont.font(11))
+                .frame(width: 220)
+            Spacer()
+            Text("\(items.count) عنصر")
+                .font(TOAFont.font(10))
                 .foregroundStyle(ToaColor.textSecondary)
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(ToaColor.surface)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(ToaColor.border).frame(height: 1)
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            Text("العنوان")
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text("المنصة").frame(width: 54, alignment: .leading)
+            Text("الصيغة").frame(width: 78, alignment: .leading)
+            Text("الجودة").frame(width: 46, alignment: .leading)
+            Text("الحالة").frame(width: 62, alignment: .leading)
+            Text("التاريخ").frame(width: 112, alignment: .leading)
+            Color.clear.frame(width: 22, height: 1)
+        }
+        .font(TOAFont.font(9.5, .bold))
+        .foregroundStyle(ToaColor.textSecondary)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 7)
+        .background(ToaColor.background.opacity(0.6))
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(ToaColor.border).frame(height: 1)
+        }
+    }
+
+    private func row(_ job: DownloadJob) -> some View {
+        HStack(spacing: 8) {
+            Text(job.video.title)
+                .font(TOAFont.font(11.5, .medium))
+                .foregroundStyle(ToaColor.textPrimary)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            PlatformBadge(platform: job.video.resolvedPlatform)
+                .frame(width: 54, alignment: .leading)
+
+            Text(job.profile.name)
+                .font(TOAFont.latin(9.5))
+                .foregroundStyle(ToaColor.textSecondary)
+                .frame(width: 78, alignment: .leading)
+
+            Text(job.quality == .maximum ? "الأقصى" : "\(job.quality.rawValue)p")
+                .font(TOAFont.font(9.5))
+                .foregroundStyle(ToaColor.textSecondary)
+                .frame(width: 46, alignment: .leading)
+
+            StateBadge(state: job.state)
+                .frame(width: 62, alignment: .leading)
+
+            Text((job.finishedAt ?? job.startedAt).toaStamp)
+                .font(TOAFont.font(9.5))
+                .foregroundStyle(ToaColor.textSecondary)
+                .frame(width: 112, alignment: .leading)
+
+            Button {
+                pendingDelete = job
+            } label: {
+                Image(systemName: "trash")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(ToaColor.error.opacity(0.9))
+                    .frame(width: 22)
+            }
+            .buttonStyle(.borderless)
+            .help("حذف")
+        }
+        .padding(.vertical, 7)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            model.selectedJobID = job.id
+            if !model.inspectorVisible { model.inspectorVisible = true }
+        }
+    }
+
+    private func menu(_ job: DownloadJob) -> some View {
+        Group {
+            if job.state == .finished {
+                Button("فتح") { model.open(job) }
+                Button("إظهار في Finder") { model.reveal(job) }
+            }
+            if case .failed = job.state {
+                Button("إعادة المحاولة") { model.retry(job) }
+            }
+            Divider()
+            Button("نقل الملف إلى سلة المهملات", role: .destructive) { pendingDelete = job }
+            Button("إزالة من القائمة") { model.remove(job) }
+        }
+    }
+
+    private var emptyState: some View {
+        ContentUnavailableView {
+            Label(query.isEmpty ? "لا توجد تنزيلات بعد" : "لا نتائج", systemImage: "square.stack")
+        } description: {
+            Text(query.isEmpty ? "ابدأ من التنزيلات وستظهر الملفات هنا." : "جرّب كلمة أخرى.")
+        }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.bottom, 40)
     }
 }
