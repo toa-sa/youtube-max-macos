@@ -340,6 +340,8 @@ final class DownloadRunner: @unchecked Sendable {
             "-P", folder.path
         ]
 
+        // Height only exists on video streams. Audio-only streams report none, so a
+        // height cap on `ba` matches nothing and makes yt-dlp fail the whole request.
         let height = job.quality.rawValue > 0 ? "[height<=\(job.quality.rawValue)]" : ""
         let format: String
         switch job.profile {
@@ -347,7 +349,11 @@ final class DownloadRunner: @unchecked Sendable {
             format = "ba[ext=m4a]/ba/b"
             args += ["-f", format, "--extract-audio", "--audio-format", "m4a"]
         case .appleMP4:
-            format = "bv[vcodec^=avc1]\(height)+ba[acodec^=mp4a]/b[ext=mp4][vcodec^=avc1][acodec^=mp4a]\(height)"
+            // Some sites (X) label the video codec but never the audio codec, so the
+            // exact H.264 + AAC pair finds nothing there. Keep it first for YouTube,
+            // then accept the same H.264 video with whatever audio stream exists,
+            // then fall back to a progressive MP4.
+            format = "bv[vcodec^=avc1]\(height)+ba[acodec^=mp4a]/bv[vcodec^=avc1]\(height)+ba/b[ext=mp4]\(height)/b\(height)"
             args += ["--merge-output-format", "mp4", "--remux-video", "mp4", "-f", format]
         case .maxMP4:
             format = "bv\(height)+ba/b\(height)"
