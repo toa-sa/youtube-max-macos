@@ -8,6 +8,14 @@
 
 ![واجهة التطبيق](docs/preview.png)
 
+## التحميل
+
+نسخة جاهزة للماك بلا بناء من صفحة الإصدارات:
+
+<https://github.com/toa-sa/youtube-max-macos/releases/latest>
+
+نزّل ملف `YouTube-Max-1.1-macOS.zip`، وفكّه، ثم افتح التطبيق. إن ظهر تحذير Gatekeeper، اتبع «إن ظهر تحذير عند الفتح» أدناه.
+
 ## ما يفعله
 
 - لصق رابط من YouTube (`watch` أو `Shorts` أو `youtu.be`)، أو منشور من X، أو فيديو عام من Facebook.
